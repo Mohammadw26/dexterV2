@@ -1,0 +1,39 @@
+# Core dependencies
+python-dotenv>=1.0.0
+pydantic>=2.5.0
+pydantic-settings>=2.1.0
+
+# LangChain ecosystem
+langchain>=0.1.0
+langchain-community>=0.0.20
+langchain-core>=0.1.20
+langchain-ollama>=0.1.0
+langgraph>=0.0.30
+langsmith>=0.1.0
+
+# LLM and embeddings
+ollama>=0.1.0
+# chromadb>=0.4.22  # Install separately if pyarrow build fails
+sentence-transformers>=2.3.0
+
+# Kubernetes
+kubernetes>=28.1.0
+
+# API and web
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+streamlit>=1.31.0
+httpx>=0.26.0
+requests>=2.31.0
+
+# Utilities
+python-dateutil>=2.8.2
+pyyaml>=6.0.1
+tenacity>=8.2.3
+
+# Testing
+pytest>=7.4.0
+pytest-asyncio>=0.21.0
+pytest-cov>=4.1.0
+pytest-mock>=3.12.0
+

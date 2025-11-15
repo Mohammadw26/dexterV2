@@ -1,0 +1,40 @@
+# Minimal requirements for quick installation
+# Use this if requirements.txt has conflicts
+
+# Core dependencies
+python-dotenv
+pydantic
+pydantic-settings
+
+# LangChain ecosystem (latest compatible versions)
+langchain
+langchain-community
+langchain-core
+langgraph
+langsmith
+
+# LLM and embeddings
+ollama
+chromadb
+sentence-transformers
+
+# Kubernetes
+kubernetes
+
+# API and web
+fastapi
+uvicorn[standard]
+streamlit
+httpx
+
+# Utilities
+python-dateutil
+pyyaml
+tenacity
+
+# Testing
+pytest
+pytest-asyncio
+pytest-cov
+pytest-mock
+

@@ -1,0 +1,11 @@
+# Optional dependencies that may have build issues
+# Install these separately if needed
+
+# ChromaDB (requires pyarrow which may need system dependencies)
+chromadb>=0.4.22
+
+# If chromadb installation fails on macOS, try:
+# 1. brew install apache-arrow
+# 2. pip install pyarrow
+# 3. pip install chromadb
+
