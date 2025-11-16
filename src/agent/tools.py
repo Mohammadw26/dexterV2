@@ -1,6 +1,9 @@
 """Tool definitions for the ReAct agent"""
 from langchain_core.tools import tool
 from typing import List, Dict, Optional, Any
+import yaml
+import os
+import json
 from src.kubernetes.client import KubernetesClient, initialize_k8s_client
 from src.utils.logger import setup_logger
 
@@ -413,6 +416,238 @@ def list_clusters() -> str:
         return f"Error listing clusters: {str(e)}"
 
 
+@tool
+def compare_fsb_requirements(environment: str, comparison_type: str = "full") -> str:
+    """Compare an environment with FSB (Financial Services Board) requirements.
+    
+    This tool enforces strict no-hallucination rules and produces table-formatted output.
+    It only references:
+    - The provided FSB configmaps YAML
+    - The provided FSB services/pods YAML
+    - The provided ENV configmaps/services YAML
+    
+    Args:
+        environment: Environment name to compare (e.g., "prod", "qat")
+        comparison_type: Type of comparison to perform:
+            - "configmaps" or "flags": Compare ConfigMaps only
+            - "services" or "pods": Compare Services/Pods only
+            - "full" or "compliance": Compare both ConfigMaps and Services/Pods
+    
+    Returns:
+        JSON string with comparison results in strict table format.
+        Format includes:
+        - configmaps_table: List of rows with columns [ConfigMap Name, Status, Key, FSB Key Value, <ENV> Key Value]
+        - services_table: List of rows with columns [Service Name, Status]
+        - If environment not found, returns error message with available environments.
+    """
+    try:
+        # Get project root directory
+        project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+        fsb_configmaps_path = os.path.join(project_root, 'fsb_requirements', 'configmaps.yaml')
+        fsb_pods_path = os.path.join(project_root, 'fsb_requirements', 'pods.yaml')
+        
+        # Validate FSB files exist
+        if not os.path.exists(fsb_configmaps_path):
+            return json.dumps({
+                'error': 'Required FSB or ENV YAML data not provided. Unable to perform comparison.',
+                'missing_file': 'fsb_requirements/configmaps.yaml'
+            })
+        
+        if not os.path.exists(fsb_pods_path):
+            return json.dumps({
+                'error': 'Required FSB or ENV YAML data not provided. Unable to perform comparison.',
+                'missing_file': 'fsb_requirements/pods.yaml'
+            })
+        
+        # Load FSB requirements
+        with open(fsb_configmaps_path, 'r') as f:
+            fsb_configmaps_data = yaml.safe_load(f) or {}
+        
+        with open(fsb_pods_path, 'r') as f:
+            fsb_pods_data = yaml.safe_load(f) or {}
+        
+        # Validate environment exists
+        client = initialize_k8s_client()
+        exists, available = client.validate_environment(environment)
+        
+        if not exists:
+            return json.dumps({
+                'error': f"ENVIRONMENT_NOT_FOUND: Environment '{environment}' does not exist. Available environments: {', '.join(available) if available else 'None found'}",
+                'available_environments': available
+            })
+        
+        # Normalize comparison type
+        comparison_type_lower = comparison_type.lower()
+        do_configmaps = comparison_type_lower in ['configmaps', 'flags', 'full', 'compliance']
+        do_services = comparison_type_lower in ['services', 'pods', 'full', 'compliance']
+        
+        result = {
+            'environment': environment,
+            'comparison_type': comparison_type
+        }
+        
+        # ConfigMap Comparison
+        if do_configmaps:
+            configmaps_table = []
+            
+            # Get environment configmaps
+            env_configmaps = client.get_configmaps_by_environment(environment)
+            env_configmaps_dict = {cm.name: cm for cm in env_configmaps}
+            
+            # Process each FSB configmap
+            for fsb_cm_name, fsb_cm_data in fsb_configmaps_data.items():
+                if not isinstance(fsb_cm_data, dict):
+                    continue
+                
+                # Check if configmap exists in environment
+                env_cm = env_configmaps_dict.get(fsb_cm_name)
+                cm_status = "Present" if env_cm else "Missing"
+                
+                # Process each key in FSB configmap
+                for key, fsb_value in fsb_cm_data.items():
+                    if env_cm and env_cm.data:
+                        env_value = env_cm.data.get(key, "Missing")
+                    else:
+                        env_value = "N/A" if cm_status == "Missing" else "Missing"
+                    
+                    # Convert values to strings for comparison
+                    fsb_value_str = str(fsb_value) if fsb_value is not None else ""
+                    env_value_str = str(env_value) if env_value is not None else ""
+                    
+                    # Column name should be <ENV> value format (e.g., "prod value" for environment "prod")
+                    env_column_name = f'{environment} value'
+                    
+                    configmaps_table.append({
+                        'ConfigMap Name': fsb_cm_name,
+                        'Status': cm_status,
+                        'Key': key,
+                        'FSB Key Value': fsb_value_str,
+                        env_column_name: env_value_str
+                    })
+            
+            result['configmaps_table'] = configmaps_table
+        
+        # Services/Pods Comparison
+        if do_services:
+            services_table = []
+            
+            # Get required pods/services from FSB
+            required_services = fsb_pods_data.get('required_pods', [])
+            
+            # Ensure required_services is a list
+            if not isinstance(required_services, list):
+                required_services = []
+            
+            # Get environment pods
+            env_pods = client.get_pods_by_environment(environment)
+            
+            # Extract service names using the same logic as compare_versions
+            # This matches the logic in KubernetesClient.compare_versions()
+            env_service_names = set()
+            for pod in env_pods:
+                # Use same extraction logic as compare_versions:
+                # pod.labels.get('app') or pod.labels.get('app.kubernetes.io/name') or pod.name.split('-')[0]
+                service_name = None
+                if pod.labels:
+                    service_name = pod.labels.get('app') or pod.labels.get('app.kubernetes.io/name')
+                
+                # Fallback to first part of pod name (split by '-')
+                if not service_name:
+                    service_name = pod.name.split('-')[0] if pod.name else None
+                
+                if service_name:
+                    env_service_names.add(service_name.lower())
+            
+            # Also collect all pod names for pattern matching
+            pod_names_lower = [pod.name.lower() for pod in env_pods if pod.name]
+            
+            # Check Kubernetes Services directly (if available) - same as before
+            k8s_service_names = set()
+            try:
+                from kubernetes import client as k8s_client
+                k8s_core_v1 = k8s_client.CoreV1Api()
+                
+                # Get unique namespaces from pods in this environment
+                env_namespaces = set(pod.namespace for pod in env_pods if pod.namespace)
+                
+                # Query services in those namespaces
+                for namespace in env_namespaces:
+                    try:
+                        namespace_services = k8s_core_v1.list_namespaced_service(namespace=namespace)
+                        for svc in namespace_services.items:
+                            if svc.metadata.name:
+                                k8s_service_names.add(svc.metadata.name.lower())
+                    except Exception as ns_error:
+                        logger.debug(f"Could not query services in namespace {namespace}: {ns_error}")
+                        continue
+            except Exception as e:
+                # If we can't query services, continue with pod-based matching
+                logger.debug(f"Could not query Kubernetes services: {e}")
+            
+            # Match FSB required services against found services
+            # CRITICAL: Process ALL required services - missing services MUST be included with "Missing" status
+            # Use flexible matching: check if service name matches, is contained, or contains the FSB service
+            for required_service in required_services:
+                if not required_service:  # Skip empty/None service names
+                    continue
+                    
+                req_service_lower = required_service.lower()
+                found = False
+                
+                # Check 1: Exact match with extracted service names
+                if req_service_lower in env_service_names:
+                    found = True
+                
+                # Check 2: Check if any extracted service name contains or is contained in FSB service
+                if not found:
+                    for env_service in env_service_names:
+                        # Match if: "service-a" matches "service-a-service" or vice versa
+                        if env_service == req_service_lower or \
+                           env_service in req_service_lower or \
+                           req_service_lower in env_service:
+                            found = True
+                            break
+                
+                # Check 3: Check if pod names contain the FSB service name
+                if not found:
+                    for pod_name in pod_names_lower:
+                        if req_service_lower in pod_name or pod_name.startswith(req_service_lower):
+                            found = True
+                            break
+                
+                # Check 4: Check Kubernetes service names
+                if not found:
+                    for k8s_service in k8s_service_names:
+                        if k8s_service == req_service_lower or \
+                           k8s_service in req_service_lower or \
+                           req_service_lower in k8s_service:
+                            found = True
+                            break
+                
+                # Set status: "Present" if found, "Missing" if not found
+                # ALL services (both present and missing) are added to the table
+                status = "Present" if found else "Missing"
+                
+                services_table.append({
+                    'Service Name': required_service,
+                    'Status': status
+                })
+            
+            # Ensure all required services are in the table (including missing ones)
+            result['services_table'] = services_table
+            result['total_required_services'] = len(required_services)
+            result['present_count'] = sum(1 for row in services_table if row.get('Status') == 'Present')
+            result['missing_count'] = sum(1 for row in services_table if row.get('Status') == 'Missing')
+        
+        return json.dumps(result, indent=2)
+    
+    except Exception as e:
+        logger.error(f"Error in compare_fsb_requirements tool: {e}")
+        return json.dumps({
+            'error': f"Error comparing FSB requirements: {str(e)}"
+        })
+
+
 AGENT_TOOLS = [
     get_pods,
     get_configmaps,
@@ -421,6 +656,7 @@ AGENT_TOOLS = [
     get_environment_summary,
     list_available_environments,
     list_clusters,
-    find_environment_cluster
+    find_environment_cluster,
+    compare_fsb_requirements
 ]
 

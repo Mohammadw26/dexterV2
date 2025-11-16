@@ -1,0 +1,15 @@
+# FSB Required Pods/Services
+# List of pods/services that must be present in the environment
+
+required_pods:
+  - service-a-service
+  - service-b-service
+  - service-c-service
+  - service-d-service
+  - service-e-service
+  - service-f-service
+  - service-g-service
+  - service-h-service
+  - service-i-service
+  - service-j-service
+

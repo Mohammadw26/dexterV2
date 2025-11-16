@@ -1,0 +1,33 @@
+payment-gateway-config:
+  api-endpoint: https://api.paymentgateway.com/v1
+  default-currency: USD
+  max-transaction-limit: "10000"
+  logging-level: info
+
+prod-payment-services-config:
+  fraud-detection-enabled: "true"
+  chargeback-threshold: "5"
+  max-retries: "3"
+  prod-api-key: "prod-api-key-value"
+
+payment-processing-feature-flag:
+  flag: enable-3ds-authentication
+  status: enabled
+  description: "Enables 3D Secure authentication for card payments"
+
+fraud-prevention-feature-flag:
+  flag: enable-transaction-velocity-check
+  status: enabled
+  description: "Enables velocity-based fraud checks"
+
+transaction-fee-settings:
+  flag: enable-dynamic-fees
+  status: disabled
+  description: "Disables dynamic fee calculation logic"
+
+payment-retry-settings:
+  flag: enable-payment-retry
+  status: enabled
+  max-retries: "5"
+  retry-interval: "30"
+
